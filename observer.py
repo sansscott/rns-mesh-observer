@@ -3,7 +3,7 @@
 observer.py — rns-mesh-observer entry point.
 
 Runs two things concurrently:
-  1. RNS (in a background thread) — registers announce handler, watches path table
+  1. RNS (initialized in main thread, background loop in daemon thread)
   2. FastAPI/uvicorn (asyncio, main thread) — REST + WebSocket API on port 8024
 
 Usage:
@@ -44,10 +44,11 @@ def load_config(path: str) -> dict:
     return cfg
 
 
-def init_rns(cfg: dict, store: PeerStore):
+def init_rns_main_thread(cfg: dict, store: PeerStore):
     """
-    Initialize RNS in the calling thread. Peers with the configured rnsd TCP server.
-    Registers the announce handler and starts the path-table polling loop.
+    Initialize RNS in the MAIN thread (required for signal.signal calls inside
+    RNS.Reticulum.__init__). After init, hand off the background polling loop
+    to a daemon thread.
     """
     import RNS
 
@@ -74,6 +75,7 @@ def init_rns(cfg: dict, store: PeerStore):
         f.write(config_content)
 
     log.info(f"Initializing RNS, peering with {peer_host}:{peer_port}")
+    # Must run in main thread — RNS.__init__ calls signal.signal()
     RNS.Reticulum(configdir=config_dir)
     time.sleep(2)
     log.info("RNS initialized")
@@ -83,12 +85,10 @@ def init_rns(cfg: dict, store: PeerStore):
     RNS.Transport.register_announce_handler(handler)
     log.info("Announce handler registered")
 
-    # Do an initial path table scan so REST is populated immediately
+    # Initial path table scan so REST is populated immediately
     _scan_path_table(store)
 
-    # Periodic path-table sweep + peer expiry in a background thread
-    expiry_minutes = cfg["observer"]["peer_expiry_minutes"]
-
+    # Periodic background loop (no signal calls — safe in daemon thread)
     def _background_loop():
         while True:
             time.sleep(30)
@@ -97,7 +97,7 @@ def init_rns(cfg: dict, store: PeerStore):
             if expired:
                 log.info(f"Expired {len(expired)} stale peers")
 
-    t = threading.Thread(target=_background_loop, daemon=True)
+    t = threading.Thread(target=_background_loop, daemon=True, name="rns-bg-loop")
     t.start()
 
 
@@ -156,16 +156,11 @@ def main():
     signal.signal(signal.SIGINT, _shutdown)
     signal.signal(signal.SIGTERM, _shutdown)
 
-    # Start RNS in a background thread so asyncio can run in the main thread
-    rns_thread = threading.Thread(
-        target=init_rns,
-        args=(cfg, store),
-        daemon=True,
-        name="rns-thread",
-    )
-    rns_thread.start()
+    # Initialize RNS in the main thread (signal.signal constraint), then
+    # the background polling loop is handed off to a daemon thread inside.
+    init_rns_main_thread(cfg, store)
 
-    # Run FastAPI in the main thread (asyncio event loop)
+    # Run FastAPI/uvicorn in the main thread asyncio event loop
     log.info(f"Starting API server on port {port}")
 
     loop = asyncio.new_event_loop()
