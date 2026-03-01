@@ -1,0 +1,9 @@
+rns:
+  peer_host: 127.0.0.1   # IP of your rnsd TCP server
+  peer_port: 4242
+  config_dir: /tmp/rns-mesh-observer   # RNS identity storage
+
+observer:
+  port: 8024                  # REST + WebSocket API port
+  peer_expiry_minutes: 10     # Remove peers not seen in N minutes
+  announce_buffer_size: 100   # Keep last N announce events in memory

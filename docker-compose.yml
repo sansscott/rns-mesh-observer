@@ -1,0 +1,12 @@
+services:
+  rns-mesh-observer:
+    build: .
+    container_name: rns-mesh-observer
+    restart: unless-stopped
+    network_mode: host          # Simplest for RNS TCP peering + API on LAN
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - rns-identity:/rns-identity
+
+volumes:
+  rns-identity:

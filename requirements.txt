@@ -1,0 +1,5 @@
+rns>=0.7.0
+fastapi>=0.110.0
+uvicorn>=0.29.0
+msgpack>=1.0.0
+pyyaml>=6.0
